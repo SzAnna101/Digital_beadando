@@ -1,0 +1,278 @@
+#include <LiquidCrystal.h>
+#include <Servo.h>
+
+// ==============================
+// PIN KIOSZTÁS
+// ==============================
+
+// Parkolóhely gombok
+const int spot1Button = 2;
+const int spot2Button = 3;
+const int spot3Button = 4;
+
+// Belépési gomb
+const int entryButton = 5;
+
+// LED-ek
+const int spot1GreenLed = 6;
+const int spot1RedLed   = 7;
+
+const int spot2GreenLed = 8;
+const int spot2RedLed   = 9;
+
+const int spot3GreenLed = 10;
+const int spot3RedLed   = 11;
+
+// Buzzer
+const int buzzerPin = 12;
+
+// Szervó
+const int servoPin = 13;
+
+// LCD: RS, E, D4, D5, D6, D7
+LiquidCrystal lcd(A0, A1, A2, A3, A4, A5);
+
+// Szervó objektum
+Servo barrierServo;
+
+// ==============================
+// ÁLLAPOTVÁLTOZÓK
+// ==============================
+
+// true = foglalt, false = szabad
+bool spot1Occupied = false;
+bool spot2Occupied = false;
+bool spot3Occupied = false;
+
+int freeSpots = 3;
+
+// Gombok előző állapota élérzékeléshez
+bool lastSpot1ButtonState = HIGH;
+bool lastSpot2ButtonState = HIGH;
+bool lastSpot3ButtonState = HIGH;
+bool lastEntryButtonState = HIGH;
+
+// Debounce időzítés
+unsigned long lastSpot1PressTime = 0;
+unsigned long lastSpot2PressTime = 0;
+unsigned long lastSpot3PressTime = 0;
+unsigned long lastEntryPressTime = 0;
+
+const unsigned long debounceDelay = 200;
+
+// Szervó szögek
+const int barrierClosedAngle = 0;
+const int barrierOpenAngle   = 100;
+
+// ==============================
+// SEGÉDFÜGGVÉNYEK
+// ==============================
+
+void countFreeSpots() {
+  freeSpots = 0;
+
+  if (!spot1Occupied) freeSpots++;
+  if (!spot2Occupied) freeSpots++;
+  if (!spot3Occupied) freeSpots++;
+}
+
+void updateLeds() {
+  // 1. hely
+  digitalWrite(spot1GreenLed, spot1Occupied ? LOW : HIGH);
+  digitalWrite(spot1RedLed,   spot1Occupied ? HIGH : LOW);
+
+  // 2. hely
+  digitalWrite(spot2GreenLed, spot2Occupied ? LOW : HIGH);
+  digitalWrite(spot2RedLed,   spot2Occupied ? HIGH : LOW);
+
+  // 3. hely
+  digitalWrite(spot3GreenLed, spot3Occupied ? LOW : HIGH);
+  digitalWrite(spot3RedLed,   spot3Occupied ? HIGH : LOW);
+}
+
+void updateDisplay() {
+  lcd.clear();
+
+  lcd.setCursor(0, 0);
+  lcd.print("Szabad helyek:");
+
+  lcd.setCursor(0, 1);
+  if (freeSpots > 0) {
+    lcd.print(freeSpots);
+  } else {
+    lcd.print("Parkolo tele");
+  }
+}
+
+void beepShort() {
+  tone(buzzerPin, 1000);
+  delay(150);
+  noTone(buzzerPin);
+}
+
+void beepError() {
+  tone(buzzerPin, 700);
+  delay(250);
+  noTone(buzzerPin);
+  delay(120);
+  tone(buzzerPin, 700);
+  delay(250);
+  noTone(buzzerPin);
+}
+
+void openBarrier() {
+  barrierServo.write(barrierOpenAngle);
+}
+
+void closeBarrier() {
+  barrierServo.write(barrierClosedAngle);
+}
+
+void refreshSystem() {
+  countFreeSpots();
+  updateLeds();
+  updateDisplay();
+}
+
+// ==============================
+// PARKOLÓHELY GOMBOK KEZELÉSE
+// 1 nyomás = állapotváltás
+// ==============================
+
+void handleSpotButtons() {
+  bool currentSpot1 = digitalRead(spot1Button);
+  bool currentSpot2 = digitalRead(spot2Button);
+  bool currentSpot3 = digitalRead(spot3Button);
+
+  // 1. hely
+  if (lastSpot1ButtonState == HIGH && currentSpot1 == LOW) {
+    if (millis() - lastSpot1PressTime > debounceDelay) {
+      spot1Occupied = !spot1Occupied;
+      lastSpot1PressTime = millis();
+      refreshSystem();
+    }
+  }
+
+  // 2. hely
+  if (lastSpot2ButtonState == HIGH && currentSpot2 == LOW) {
+    if (millis() - lastSpot2PressTime > debounceDelay) {
+      spot2Occupied = !spot2Occupied;
+      lastSpot2PressTime = millis();
+      refreshSystem();
+    }
+  }
+
+  // 3. hely
+  if (lastSpot3ButtonState == HIGH && currentSpot3 == LOW) {
+    if (millis() - lastSpot3PressTime > debounceDelay) {
+      spot3Occupied = !spot3Occupied;
+      lastSpot3PressTime = millis();
+      refreshSystem();
+    }
+  }
+
+  lastSpot1ButtonState = currentSpot1;
+  lastSpot2ButtonState = currentSpot2;
+  lastSpot3ButtonState = currentSpot3;
+}
+
+// ==============================
+// BELÉPÉSI GOMB KEZELÉSE
+// 1 nyomás -> nyit
+// vár
+// automatikusan zár
+// ==============================
+
+void handleEntryButton() {
+  bool currentEntryState = digitalRead(entryButton);
+
+  if (lastEntryButtonState == HIGH && currentEntryState == LOW) {
+    if (millis() - lastEntryPressTime > debounceDelay) {
+      lastEntryPressTime = millis();
+
+      countFreeSpots();
+
+      if (freeSpots > 0) {
+        lcd.clear();
+        lcd.setCursor(0, 0);
+        lcd.print("Belepes OK");
+        lcd.setCursor(0, 1);
+        lcd.print("Sorompo nyit");
+
+        beepShort();
+        openBarrier();
+        delay(3000);
+
+        lcd.clear();
+        lcd.setCursor(0, 0);
+        lcd.print("Sorompo zar");
+        closeBarrier();
+        delay(1000);
+      } else {
+        lcd.clear();
+        lcd.setCursor(0, 0);
+        lcd.print("Nincs hely!");
+        lcd.setCursor(0, 1);
+        lcd.print("Parkolo tele");
+
+        beepError();
+        delay(800);
+      }
+
+      refreshSystem();
+    }
+  }
+
+  lastEntryButtonState = currentEntryState;
+}
+
+// ==============================
+// SETUP
+// ==============================
+
+void setup() {
+  // Gombok INPUT_PULLUP-pal
+  pinMode(spot1Button, INPUT_PULLUP);
+  pinMode(spot2Button, INPUT_PULLUP);
+  pinMode(spot3Button, INPUT_PULLUP);
+  pinMode(entryButton, INPUT_PULLUP);
+
+  // LED-ek
+  pinMode(spot1GreenLed, OUTPUT);
+  pinMode(spot1RedLed, OUTPUT);
+
+  pinMode(spot2GreenLed, OUTPUT);
+  pinMode(spot2RedLed, OUTPUT);
+
+  pinMode(spot3GreenLed, OUTPUT);
+  pinMode(spot3RedLed, OUTPUT);
+
+  // Buzzer
+  pinMode(buzzerPin, OUTPUT);
+
+  // LCD indítása
+  lcd.begin(16, 2);
+
+  // Szervó indítása
+  barrierServo.attach(servoPin);
+  closeBarrier();
+
+  // Kezdőüzenet
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Okos parkolo");
+  lcd.setCursor(0, 1);
+  lcd.print("Inditas...");
+  delay(1500);
+
+  refreshSystem();
+}
+
+// ==============================
+// LOOP
+// ==============================
+
+void loop() {
+  handleSpotButtons();
+  handleEntryButton();
+}
